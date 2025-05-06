@@ -8,42 +8,56 @@
 
 
 // Simple matrix multiplication kernel
-// Simple matrix multiplication kernel
 __global__ void matmulKernel(const float* A, const float* B, float* C, int n, int k, int m) {
-    const unsigned int TILE_SIZE = 32;  // Optimize based on your GPU
-    
-    __shared__ float As[TILE_SIZE*TILE_SIZE];
-    __shared__ float Bs[TILE_SIZE*TILE_SIZE];
-    
+    const unsigned int TILE_SIZE = 32;
+
+    // Double buffer: 2 tiles for A and B
+    __shared__ float As[2][TILE_SIZE * TILE_SIZE];
+    __shared__ float Bs[2][TILE_SIZE * TILE_SIZE];
+
     int bx = blockIdx.x;
     int by = blockIdx.y;
     int tx = threadIdx.x;
     int ty = threadIdx.y;
-    
+
     int row = by * TILE_SIZE + ty;
     int col = bx * TILE_SIZE + tx;
-    
+
     float sum = 0.0f;
-    
-    if (row >= n || col >= m) return;
-    
-    for (int t = 0; t < (k + TILE_SIZE - 1) / TILE_SIZE; ++t) {
-        As[ty * TILE_SIZE + tx] = A[row * k + t * TILE_SIZE + tx];
-        Bs[ty * TILE_SIZE + tx] = B[(t * TILE_SIZE + ty) * m + col];
-            
+
+    int numTiles = k / TILE_SIZE;
+
+    // Prefetch first tile
+    int loadIdx = 0;
+    As[loadIdx][ty * TILE_SIZE + tx] = A[row * k + 0 * TILE_SIZE + tx];
+    Bs[loadIdx][ty * TILE_SIZE + tx] = B[(0 * TILE_SIZE + ty) * m + col];
+    __syncthreads();
+
+    for (int t = 0; t < numTiles; ++t) {
+        int computeIdx = loadIdx;
+        int nextTile = t + 1;
+        loadIdx = 1 - loadIdx; // swap buffer
+
+        // Prefetch next tile if not last
+        if (nextTile < numTiles) {
+            As[loadIdx][ty * TILE_SIZE + tx] = A[row * k + nextTile * TILE_SIZE + tx];
+            Bs[loadIdx][ty * TILE_SIZE + tx] = B[(nextTile * TILE_SIZE + ty) * m + col];
+        }
+
         __syncthreads();
 
+        // Compute using current tile
         #pragma unroll 8
         for (int i = 0; i < TILE_SIZE; i += 4) {
-            sum += As[ty * TILE_SIZE + i] * Bs[i * TILE_SIZE + tx];
-            sum += As[ty * TILE_SIZE + i + 1] * Bs[(i + 1) * TILE_SIZE + tx];
-            sum += As[ty * TILE_SIZE + i + 2] * Bs[(i + 2) * TILE_SIZE + tx];
-            sum += As[ty * TILE_SIZE + i + 3] * Bs[(i + 3) * TILE_SIZE + tx];
+            sum += As[computeIdx][ty * TILE_SIZE + i] * Bs[computeIdx][i * TILE_SIZE + tx];
+            sum += As[computeIdx][ty * TILE_SIZE + i + 1] * Bs[computeIdx][(i + 1) * TILE_SIZE + tx];
+            sum += As[computeIdx][ty * TILE_SIZE + i + 2] * Bs[computeIdx][(i + 2) * TILE_SIZE + tx];
+            sum += As[computeIdx][ty * TILE_SIZE + i + 3] * Bs[computeIdx][(i + 3) * TILE_SIZE + tx];
         }
-        
+
         __syncthreads();
     }
-    
+
     C[row * m + col] = sum;
 }
 
