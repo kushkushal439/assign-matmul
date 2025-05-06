@@ -9,7 +9,7 @@
 
 // Simple matrix multiplication kernel
 __global__ void matmulKernel(const float* A, const float* B, float* C, int n, int k, int m) {
-    const unsigned int TILE_SIZE = 32;
+    const unsigned int TILE_SIZE = 64;
 
     // Double buffer: 2 tiles for A and B
     __shared__ float As[2][TILE_SIZE * TILE_SIZE];
@@ -92,7 +92,7 @@ namespace solution {
 
         // Launch kernel (basic configuration)
 
-        const int TILE_SIZE = 32;
+        const int TILE_SIZE = 64;
         dim3 Db(TILE_SIZE, TILE_SIZE);
         dim3 Dg((m + TILE_SIZE - 1) / TILE_SIZE, (n + TILE_SIZE - 1) / TILE_SIZE);
         
