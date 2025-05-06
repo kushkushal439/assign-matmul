@@ -169,16 +169,16 @@ namespace solution {
         int current_buffer = 0;
         int rows_to_process = std::min(BATCH_SIZE, n);
         m1_file.read(reinterpret_cast<char*>(h_A[current_buffer]), sizeof(float) * rows_to_process * k);
-        cudaMemcpyAsync(d_A[current_buffer], h_A[current_buffer], 
-                        sizeof(float) * rows_to_process * k, cudaMemcpyHostToDevice, stream1);
+        cudaMemcpyAsync(d_A[current_buffer], h_A[current_buffer], sizeof(float) * rows_to_process * k, cudaMemcpyHostToDevice, stream1);
         cudaStreamSynchronize(stream1); // Wait for first batch to be ready
         
         // Process A matrix in batches
+        int itr = 0;
         for (int row_offset = 0; row_offset < n; row_offset += BATCH_SIZE) {
+            itr++;
             // Calculate rows to process in this batch
             rows_to_process = std::min(BATCH_SIZE, n - row_offset);
-            
-            // Calculate grid dimensions for this batch
+
             dim3 grid((m + TILE_SIZE - 1) / TILE_SIZE, (rows_to_process + TILE_SIZE - 1) / TILE_SIZE);
             
             // Launch computation on current buffer
@@ -187,11 +187,13 @@ namespace solution {
                 matmulKernel<<<grid, threads, 0, stream1>>> (d_A[current_buffer], d_B, d_C, n, k, m, row_offset, rows_to_process);
             } else {
                 // Subsequent iterations - compute with current buffer while loading into next
-                if (row_offset % (2 * BATCH_SIZE) == 0) {
+                if (itr % 2 == 1) {
                     // Even iterations use stream1
+                    cudaStreamSynchronize(stream1);
                     matmulKernel<<<grid, threads, 0, stream1>>> (d_A[current_buffer], d_B, d_C, n, k, m, row_offset, rows_to_process);
                 } else {
                     // Odd iterations use stream2
+                    cudaStreamSynchronize(stream2);
                     matmulKernel<<<grid, threads, 0, stream2>>> (d_A[current_buffer], d_B, d_C, n, k, m, row_offset, rows_to_process);
                 }
             }
@@ -201,9 +203,9 @@ namespace solution {
                 int next_buffer = 1 - current_buffer;
                 int next_offset = row_offset + BATCH_SIZE;
                 int next_rows = std::min(BATCH_SIZE, n - next_offset);
-                
+
                 // Which stream to use for next data transfer
-                cudaStream_t next_stream = ((row_offset / BATCH_SIZE) % 2 == 0) ? stream2 : stream1;
+                cudaStream_t next_stream = ((itr+1) % 2 == 1) ? stream1 : stream2;
                 
                 // Read next batch into the other buffer
                 m1_file.seekg(sizeof(float) * next_offset * k);
