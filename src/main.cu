@@ -33,6 +33,7 @@ __global__ void matmulKernel(const float* __restrict__ A, const float* __restric
     Bs[loadIdx][ty * TILE_SIZE + tx] = B[(0 * TILE_SIZE + ty) * m + col];
     __syncthreads();
 
+    // Main loop over tiles
     for (int t = 0; t < numTiles; ++t) {
         int computeIdx = loadIdx;
         int nextTile = t + 1;
@@ -40,22 +41,55 @@ __global__ void matmulKernel(const float* __restrict__ A, const float* __restric
 
         // Prefetch next tile if not last
         if (nextTile < numTiles) {
-            As[loadIdx][ty * TILE_SIZE + tx] = A[row * k + nextTile * TILE_SIZE + tx];
-            Bs[loadIdx][ty * TILE_SIZE + tx] = B[(nextTile * TILE_SIZE + ty) * m + col];
+            int nextTileOffset = nextTile * TILE_SIZE;
+            
+            if (row < n && nextTileOffset + tx < k) {
+                As[loadIdx][ty][tx] = A[row * k + nextTileOffset + tx];
+            } else {
+                As[loadIdx][ty][tx] = 0.0f;
+            }
+            
+            if (col < m && nextTileOffset + ty < k) {
+                Bs[loadIdx][ty][tx] = B[(nextTileOffset + ty) * m + col];
+            } else {
+                Bs[loadIdx][ty][tx] = 0.0f;
+            }
         }
 
-        // __syncthreads();
-
-        // Compute using current tile
-        #pragma unroll 8
-        for (int i = 0; i < TILE_SIZE; i += 4) {
-            sum += As[computeIdx][ty * TILE_SIZE + i] * Bs[computeIdx][i * TILE_SIZE + tx];
-            sum += As[computeIdx][ty * TILE_SIZE + i + 1] * Bs[computeIdx][(i + 1) * TILE_SIZE + tx];
-            sum += As[computeIdx][ty * TILE_SIZE + i + 2] * Bs[computeIdx][(i + 2) * TILE_SIZE + tx];
-            sum += As[computeIdx][ty * TILE_SIZE + i + 3] * Bs[computeIdx][(i + 3) * TILE_SIZE + tx];
+        // Compute using current tile with aggressive unrolling
+        #pragma unroll
+        for (int i = 0; i < TILE_SIZE; i += 8) {
+            // Load 8 elements at once into registers for better ILP
+            float a0 = As[computeIdx][ty][i];
+            float a1 = As[computeIdx][ty][i+1];
+            float a2 = As[computeIdx][ty][i+2];
+            float a3 = As[computeIdx][ty][i+3];
+            float a4 = As[computeIdx][ty][i+4];
+            float a5 = As[computeIdx][ty][i+5];
+            float a6 = As[computeIdx][ty][i+6];
+            float a7 = As[computeIdx][ty][i+7];
+            
+            float b0 = Bs[computeIdx][i][tx];
+            float b1 = Bs[computeIdx][i+1][tx];
+            float b2 = Bs[computeIdx][i+2][tx];
+            float b3 = Bs[computeIdx][i+3][tx];
+            float b4 = Bs[computeIdx][i+4][tx];
+            float b5 = Bs[computeIdx][i+5][tx];
+            float b6 = Bs[computeIdx][i+6][tx];
+            float b7 = Bs[computeIdx][i+7][tx];
+            
+            // Accumulate products
+            sum += a0 * b0;
+            sum += a1 * b1;
+            sum += a2 * b2;
+            sum += a3 * b3;
+            sum += a4 * b4;
+            sum += a5 * b5;
+            sum += a6 * b6;
+            sum += a7 * b7;
         }
 
-        __syncthreads();
+        __syncthreads();  // Ensure all computations are done before loading next tile
     }
 
     C[row * m + col] = sum;
