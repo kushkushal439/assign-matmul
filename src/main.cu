@@ -20,56 +20,48 @@ __global__ void matmulKernel(const float* __restrict__ A, const float* __restric
     int tx = threadIdx.x;
     int ty = threadIdx.y;
     
-    // Each thread computes 2x2 elements
-    int row = by * TILE_SIZE + ty;
-    int col = bx * TILE_SIZE + tx;
+    // Each thread now handles a 2x2 block in the output
+    int row = by * TILE_SIZE + ty * 2;  // Multiply by 2 due to register blocking
+    int col = bx * TILE_SIZE + tx * 2;  // Multiply by 2 due to register blocking
     
     // Register blocking - each thread calculates 2x2 output elements
     float sum[2][2] = {{0.0f, 0.0f}, {0.0f, 0.0f}};
     
     int numTiles = k / TILE_SIZE;
     
-    // Prefetch first tile
-    int loadIdx = 0;
-    As[loadIdx][ty][tx] = A[row * k + tx];
-    Bs[loadIdx][ty][tx] = B[ty * m + col];
-    __syncthreads();
-    
     for (int t = 0; t < numTiles; ++t) {
-        int computeIdx = loadIdx;
-        int nextTile = t + 1;
-        loadIdx = 1 - loadIdx; // swap buffer
+        // Each thread loads 4 elements in a collaborative way
+        As[0][ty*2][tx*2] = A[row * k + t * TILE_SIZE + tx*2];
+        As[0][ty*2][tx*2+1] = A[row * k + t * TILE_SIZE + tx*2+1];
+        As[0][ty*2+1][tx*2] = A[(row+1) * k + t * TILE_SIZE + tx*2];
+        As[0][ty*2+1][tx*2+1] = A[(row+1) * k + t * TILE_SIZE + tx*2+1];
         
-        // Prefetch next tile if not last
-        if (nextTile < numTiles) {
-            As[loadIdx][ty][tx] = A[row * k + nextTile * TILE_SIZE + tx];
-            Bs[loadIdx][ty][tx] = B[(nextTile * TILE_SIZE + ty) * m + col];
-        }
-        __syncthreads();  // This sync is critical
+        Bs[0][ty*2][tx*2] = B[(t * TILE_SIZE + ty*2) * m + col];
+        Bs[0][ty*2][tx*2+1] = B[(t * TILE_SIZE + ty*2) * m + col+1];
+        Bs[0][ty*2+1][tx*2] = B[(t * TILE_SIZE + ty*2+1) * m + col];
+        Bs[0][ty*2+1][tx*2+1] = B[(t * TILE_SIZE + ty*2+1) * m + col+1];
         
-        // Compute using current tile with register blocking
-        #pragma unroll
+        __syncthreads();
+        
+        // Compute 2x2 output elements
         for (int i = 0; i < TILE_SIZE; ++i) {
-            float aVal = As[computeIdx][ty][i];
-            float aVal2 = As[computeIdx][ty+16][i]; // For 2nd row
+            // First row of output
+            sum[0][0] += As[0][ty*2][i] * Bs[0][i][tx*2];
+            sum[0][1] += As[0][ty*2][i] * Bs[0][i][tx*2+1];
             
-            float bVal = Bs[computeIdx][i][tx];
-            float bVal2 = Bs[computeIdx][i][tx+16]; // For 2nd column
-            
-            // Calculate 2x2 elements
-            sum[0][0] += aVal * bVal;
-            sum[0][1] += aVal * bVal2;
-            sum[1][0] += aVal2 * bVal;
-            sum[1][1] += aVal2 * bVal2;
+            // Second row of output
+            sum[1][0] += As[0][ty*2+1][i] * Bs[0][i][tx*2];
+            sum[1][1] += As[0][ty*2+1][i] * Bs[0][i][tx*2+1];
         }
+        
         __syncthreads();
     }
     
     // Write results
-    C[row * m + col] = sum[0][0];
-    if (tx + 16 < TILE_SIZE) C[row * m + (col + 16)] = sum[0][1];
-    if (ty + 16 < TILE_SIZE) C[(row + 16) * m + col] = sum[1][0];
-    if (ty + 16 < TILE_SIZE && tx + 16 < TILE_SIZE) C[(row + 16) * m + (col + 16)] = sum[1][1];
+    if (row < n && col < m) C[row * m + col] = sum[0][0];
+    if (row < n && col+1 < m) C[row * m + col+1] = sum[0][1];
+    if (row+1 < n && col < m) C[(row+1) * m + col] = sum[1][0];
+    if (row+1 < n && col+1 < m) C[(row+1) * m + col+1] = sum[1][1];
 }
 
 
