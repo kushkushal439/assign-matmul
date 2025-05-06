@@ -25,21 +25,31 @@ __global__ void matmulKernel(const float* A, const float* B, float* C, int n, in
     
     float sum = 0.0f;
     
+    if (row >= n || col >= m) return;
+    
     for (int t = 0; t < (k + TILE_SIZE - 1) / TILE_SIZE; ++t) {
-        if (row < n && t * TILE_SIZE + tx < k)
-            As[ty][tx] = A[row * k + t * TILE_SIZE + tx];
-        else
-            As[ty][tx] = 0.0f;
+        // if (row < n && t * TILE_SIZE + tx < k)
+        //     As[ty][tx] = A[row * k + t * TILE_SIZE + tx];
+        // else
+        //     As[ty][tx] = 0.0f;
             
-        if (t * TILE_SIZE + ty < k && col < m)
-            Bs[ty][tx] = B[(t * TILE_SIZE + ty) * m + col];
-        else
-            Bs[ty][tx] = 0.0f;
+        // if (t * TILE_SIZE + ty < k && col < m)
+        //     Bs[ty][tx] = B[(t * TILE_SIZE + ty) * m + col];
+        // else
+        //     Bs[ty][tx] = 0.0f;
+
+        As[ty][tx] = A[row * k + t * TILE_SIZE + tx];
+        Bs[ty][tx] = B[(t * TILE_SIZE + ty) * m + col];
             
         __syncthreads();
-        
-        for (int i = 0; i < TILE_SIZE; ++i) {
-            sum += As[ty][i] * Bs[i][tx];
+
+        #pragma unroll 8
+        for (int i = 0; i < TILE_SIZE; i += 4) {
+            bPtr = &Bs[i][tx];
+            sum += aPtr[i] * bPtr[0];
+            sum += aPtr[i+1] * bPtr[TILE_SIZE];
+            sum += aPtr[i+2] * bPtr[2*TILE_SIZE];
+            sum += aPtr[i+3] * bPtr[3*TILE_SIZE];
         }
         
         __syncthreads();
