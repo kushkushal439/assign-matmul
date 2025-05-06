@@ -68,7 +68,7 @@ __global__ void matmulKernel(const float* __restrict__ A, const float* __restric
             }
         }
         
-        // __syncthreads();
+        __syncthreads();  // This is critical - don't leave it commented out
         
         // Compute using current tile with aggressive unrolling
         #pragma unroll
@@ -123,25 +123,27 @@ namespace solution {
         // Set batch size based on available GPU memory
         const int BATCH_SIZE = 1024; // Adjust based on matrix dimensions and GPU memory
         
-        // Use pinned memory for faster CPU-GPU transfers
-        float *h_A, *h_B, *h_C;
-        cudaMallocHost(&h_A, sizeof(float) * BATCH_SIZE * k); // Only allocate for a batch of A
+        // Use pinned memory for faster CPU-GPU transfers - use two buffers for A
+        float *h_A[2], *h_B, *h_C;
+        cudaMallocHost(&h_A[0], sizeof(float) * BATCH_SIZE * k);
+        cudaMallocHost(&h_A[1], sizeof(float) * BATCH_SIZE * k);
         cudaMallocHost(&h_B, sizeof(float) * k * m);
         cudaMallocHost(&h_C, sizeof(float) * n * m);
         
         // Load entire B matrix
-        std::ifstream m2_file(m2_path);
+        std::ifstream m2_file(m2_path, std::ios::binary);
         m2_file.read(reinterpret_cast<char*>(h_B), sizeof(float) * k * m);
         m2_file.close();
         
         // Open A matrix file for reading batches
         std::ifstream m1_file(m1_path, std::ios::binary);
         
-        // GPU memory pointers
-        float *d_A, *d_B, *d_C;
+        // GPU memory pointers - two buffers for A
+        float *d_A[2], *d_B, *d_C;
         
         // Allocate GPU memory
-        cudaMalloc(&d_A, sizeof(float) * BATCH_SIZE * k); // Only for a batch of A
+        cudaMalloc(&d_A[0], sizeof(float) * BATCH_SIZE * k);
+        cudaMalloc(&d_A[1], sizeof(float) * BATCH_SIZE * k);
         cudaMalloc(&d_B, sizeof(float) * k * m);
         cudaMalloc(&d_C, sizeof(float) * n * m);
         
@@ -150,60 +152,93 @@ namespace solution {
         cudaStreamCreate(&stream1);
         cudaStreamCreate(&stream2);
         
-        // Copy entire B matrix to GPU
-        cudaMemcpyAsync(d_B, h_B, sizeof(float) * k * m, cudaMemcpyHostToDevice, stream1);
-        cudaStreamSynchronize(stream1);
-        
         // Configure kernel parameters
         const int TILE_SIZE = 32;
         dim3 threads(TILE_SIZE, TILE_SIZE);
         
-        int itr = 0;
+        // Copy entire B matrix to GPU (using stream1)
+        cudaMemcpyAsync(d_B, h_B, sizeof(float) * k * m, cudaMemcpyHostToDevice, stream1);
+        
+        // Wait for B to be fully copied before proceeding
+        cudaStreamSynchronize(stream1);
+        
+        // Initialize memory for C to zeros to avoid garbage values
+        cudaMemset(d_C, 0, sizeof(float) * n * m);
+        
+        // Load first batch of A before entering the loop
+        int current_buffer = 0;
+        int rows_to_process = std::min(BATCH_SIZE, n);
+        m1_file.read(reinterpret_cast<char*>(h_A[current_buffer]), sizeof(float) * rows_to_process * k);
+        cudaMemcpyAsync(d_A[current_buffer], h_A[current_buffer], 
+                        sizeof(float) * rows_to_process * k, cudaMemcpyHostToDevice, stream1);
+        cudaStreamSynchronize(stream1); // Wait for first batch to be ready
+        
         // Process A matrix in batches
         for (int row_offset = 0; row_offset < n; row_offset += BATCH_SIZE) {
-            itr++;
             // Calculate rows to process in this batch
-            int rows_to_process = std::min(BATCH_SIZE, n - row_offset);
-            
-            // Read batch of matrix A from file
-            m1_file.seekg(sizeof(float) * row_offset * k);
-            m1_file.read(reinterpret_cast<char*>(h_A), sizeof(float) * rows_to_process * k);
-            
-            // Copy batch to GPU
-            cudaMemcpyAsync(d_A, h_A, sizeof(float) * rows_to_process * k, cudaMemcpyHostToDevice, stream1);
-            cudaStreamSynchronize(stream1);
+            rows_to_process = std::min(BATCH_SIZE, n - row_offset);
             
             // Calculate grid dimensions for this batch
             dim3 grid((m + TILE_SIZE - 1) / TILE_SIZE, (rows_to_process + TILE_SIZE - 1) / TILE_SIZE);
             
-            // Increase L1 cache / shared memory ratio
-            cudaFuncSetCacheConfig(matmulKernel, cudaFuncCachePreferShared);
-            
-            // Launch kernel for this batch
-            if (itr % 2) {
-                // Use stream1 for odd iterations
-                matmulKernel<<<grid, threads, 0, stream1>>>(d_A, d_B, d_C, n, k, m, row_offset, rows_to_process);
+            // Launch computation on current buffer
+            if (row_offset == 0) {
+                // First iteration - just launch kernel, data already loaded
+                matmulKernel<<<grid, threads, 0, stream1>>> (d_A[current_buffer], d_B, d_C, n, k, m, row_offset, rows_to_process);
             } else {
-                matmulKernel<<<grid, threads, 0, stream2>>>(d_A, d_B, d_C, n, k, m, row_offset, rows_to_process);
+                // Subsequent iterations - compute with current buffer while loading into next
+                if (row_offset % (2 * BATCH_SIZE) == 0) {
+                    // Even iterations use stream1
+                    matmulKernel<<<grid, threads, 0, stream1>>> (d_A[current_buffer], d_B, d_C, n, k, m, row_offset, rows_to_process);
+                } else {
+                    // Odd iterations use stream2
+                    matmulKernel<<<grid, threads, 0, stream2>>> (d_A[current_buffer], d_B, d_C, n, k, m, row_offset, rows_to_process);
+                }
+            }
+            
+            // Prefetch next batch if not the last one
+            if (row_offset + BATCH_SIZE < n) {
+                int next_buffer = 1 - current_buffer;
+                int next_offset = row_offset + BATCH_SIZE;
+                int next_rows = std::min(BATCH_SIZE, n - next_offset);
+                
+                // Which stream to use for next data transfer
+                cudaStream_t next_stream = ((row_offset / BATCH_SIZE) % 2 == 0) ? stream2 : stream1;
+                
+                // Read next batch into the other buffer
+                m1_file.seekg(sizeof(float) * next_offset * k);
+                m1_file.read(reinterpret_cast<char*>(h_A[next_buffer]), sizeof(float) * next_rows * k);
+                
+                // Start transferring next batch while current computation runs
+                cudaMemcpyAsync(d_A[next_buffer], h_A[next_buffer], sizeof(float) * next_rows * k, cudaMemcpyHostToDevice, next_stream);
+                
+                // Swap buffers for next iteration
+                current_buffer = next_buffer;
             }
         }
         
         // Close A matrix file
-        // m1_file.close();
+        m1_file.close();
+        
+        // Make sure all kernels are done
+        cudaStreamSynchronize(stream1);
+        cudaStreamSynchronize(stream2);
         
         // Copy result back
-        cudaStreamSynchronize(stream2);
-        cudaStreamSynchronize(stream1);
         cudaMemcpyAsync(h_C, d_C, sizeof(float) * n * m, cudaMemcpyDeviceToHost, stream1);
+        cudaStreamSynchronize(stream1);
+        
         // Save result
         sol_file.write(reinterpret_cast<const char*>(h_C), sizeof(float) * n * m);
         sol_file.close();
         
         // Clean up
-        cudaFreeHost(h_A);
+        cudaFreeHost(h_A[0]);
+        cudaFreeHost(h_A[1]);
         cudaFreeHost(h_B);
         cudaFreeHost(h_C);
-        cudaFree(d_A);
+        cudaFree(d_A[0]);
+        cudaFree(d_A[1]);
         cudaFree(d_B);
         cudaFree(d_C);
         cudaStreamDestroy(stream1);
