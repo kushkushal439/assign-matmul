@@ -133,7 +133,7 @@ namespace solution {
         // Load entire B matrix
         std::ifstream m2_file(m2_path, std::ios::binary);
         m2_file.read(reinterpret_cast<char*>(h_B), sizeof(float) * k * m);
-        m2_file.close();
+        // m2_file.close();
         
         // Open A matrix file for reading batches
         std::ifstream m1_file(m1_path, std::ios::binary);
@@ -220,7 +220,7 @@ namespace solution {
         }
         
         // Close A matrix file
-        m1_file.close();
+        // m1_file.close();
         
         // Make sure all kernels are done
         cudaStreamSynchronize(stream1);
@@ -232,19 +232,19 @@ namespace solution {
         
         // Save result
         sol_file.write(reinterpret_cast<const char*>(h_C), sizeof(float) * n * m);
-        sol_file.close();
+        // sol_file.close();
         
         // Clean up
-        cudaFreeHost(h_A[0]);
-        cudaFreeHost(h_A[1]);
-        cudaFreeHost(h_B);
-        cudaFreeHost(h_C);
-        cudaFree(d_A[0]);
-        cudaFree(d_A[1]);
-        cudaFree(d_B);
-        cudaFree(d_C);
-        cudaStreamDestroy(stream1);
-        cudaStreamDestroy(stream2);
+        // cudaFreeHost(h_A[0]);
+        // cudaFreeHost(h_A[1]);
+        // cudaFreeHost(h_B);
+        // cudaFreeHost(h_C);
+        // cudaFree(d_A[0]);
+        // cudaFree(d_A[1]);
+        // cudaFree(d_B);
+        // cudaFree(d_C);
+        // cudaStreamDestroy(stream1);
+        // cudaStreamDestroy(stream2);
         
         return sol_path;
     }
