@@ -127,9 +127,9 @@ namespace solution {
         cudaMemcpy(h_C.get(), d_C, sizeof(float)*n*m, cudaMemcpyDeviceToHost);
         
         // GPU Cleanup
-        cudaFree(d_A);
-        cudaFree(d_B);
-        cudaFree(d_C);
+        // cudaFree(d_A);
+        // cudaFree(d_B);
+        // cudaFree(d_C);
         
         // Save result
         sol_file.write(reinterpret_cast<const char*>(h_C.get()), sizeof(float)*n*m);
