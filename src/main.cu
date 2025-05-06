@@ -57,6 +57,77 @@ __global__ void matmulKernel(const float* A, const float* B, float* C, int n, in
     C[row * m + col] = sum;
 }
 
+__global__ void matmulDoubleBuffered(const float* __restrict__ A, const float* __restrict__ B, float* __restrict__ C, int n, int k, int m) {
+    const unsigned int TILE_SIZE = 32;
+    
+    // Double buffering requires two buffers
+    __shared__ float As[2][TILE_SIZE][TILE_SIZE];
+    __shared__ float Bs[2][TILE_SIZE][TILE_SIZE];
+    
+    int bx = blockIdx.x;
+    int by = blockIdx.y;
+    int tx = threadIdx.x;
+    int ty = threadIdx.y;
+    
+    int row = by * TILE_SIZE + ty;
+    int col = bx * TILE_SIZE + tx;
+    
+    float sum = 0.0f;
+    
+    if (row >= n || col >= m) return;
+    
+    // Preload first tile into buffer 0
+    int t = 0;
+    if (t * TILE_SIZE + tx < k) {
+        As[0][ty][tx] = A[row * k + t * TILE_SIZE + tx];
+    }
+    if (t * TILE_SIZE + ty < k) {
+        Bs[0][ty][tx] = B[(t * TILE_SIZE + ty) * m + col];
+    }
+    __syncthreads();
+    
+    // Main loop with double buffering
+    int load_idx = 1;  // Next buffer to load into
+    int compute_idx = 0;  // Current buffer to compute from
+    
+    for (t = 0; t < (k + TILE_SIZE - 1) / TILE_SIZE; ++t) {
+        // Load next tile (if it exists) into the other buffer
+        if ((t+1) < (k + TILE_SIZE - 1) / TILE_SIZE) {
+            if ((t+1) * TILE_SIZE + tx < k) {
+                As[load_idx][ty][tx] = A[row * k + (t+1) * TILE_SIZE + tx];
+            }
+            if ((t+1) * TILE_SIZE + ty < k) {
+                Bs[load_idx][ty][tx] = B[((t+1) * TILE_SIZE + ty) * m + col];
+            }
+        }
+        
+        // Compute using the current buffer
+        #pragma unroll 8
+        for (int i = 0; i < TILE_SIZE; i += 4) {
+            // Make sure we don't access out of bounds
+            if (t * TILE_SIZE + i < k) {
+                sum += As[compute_idx][ty][i] * Bs[compute_idx][i][tx];
+            }
+            if (t * TILE_SIZE + i+1 < k) {
+                sum += As[compute_idx][ty][i+1] * Bs[compute_idx][i+1][tx];
+            }
+            if (t * TILE_SIZE + i+2 < k) {
+                sum += As[compute_idx][ty][i+2] * Bs[compute_idx][i+2][tx];
+            }
+            if (t * TILE_SIZE + i+3 < k) {
+                sum += As[compute_idx][ty][i+3] * Bs[compute_idx][i+3][tx];
+            }
+        }
+        
+        __syncthreads();
+        
+        // Swap buffers
+        compute_idx = 1 - compute_idx;
+        load_idx = 1 - load_idx;
+    }
+    
+    C[row * m + col] = sum;
+}
 
 namespace solution {
     std::string compute(const std::string &m1_path, const std::string &m2_path, 
