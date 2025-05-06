@@ -136,8 +136,10 @@ namespace solution {
         cudaFreeHost(h_C);
         
         // Save result
-        sol_file.write(reinterpret_cast<const char*>(h_C), sizeof(float)*n*m);
+        sol_file.write(reinterpret_cast<const char*>(h_C.get()), sizeof(float)*n*m);
         
         return sol_path;
     }
 }
+
+
