@@ -29,16 +29,16 @@ __global__ void matmulKernel(const float* A, const float* B, float* C, int n, in
     
     for (int t = 0; t < (k + TILE_SIZE - 1) / TILE_SIZE; ++t) {
         As[ty * TILE_SIZE + tx] = A[row * k + t * TILE_SIZE + tx];
-        Bs[ty * TILE_SIZE + tx] = B[(t * TILE_SIZE + ty) * m + col];
+        Bs[tx * TILE_SIZE + ty] = B[(t * TILE_SIZE + ty) * m + col];
             
         __syncthreads();
 
         #pragma unroll 8
         for (int i = 0; i < TILE_SIZE; i += 4) {
-            sum += As[ty * TILE_SIZE + i] * Bs[i * TILE_SIZE + tx];
-            sum += As[ty * TILE_SIZE + i + 1] * Bs[(i + 1) * TILE_SIZE + tx];
-            sum += As[ty * TILE_SIZE + i + 2] * Bs[(i + 2) * TILE_SIZE + tx];
-            sum += As[ty * TILE_SIZE + i + 3] * Bs[(i + 3) * TILE_SIZE + tx];
+            sum += As[ty * TILE_SIZE + i] * Bs[tx * TILE_SIZE + i];
+            sum += As[ty * TILE_SIZE + i + 1] * Bs[tx * TILE_SIZE + i + 1];
+            sum += As[ty * TILE_SIZE + i + 2] * Bs[tx * TILE_SIZE + i + 2];
+            sum += As[ty * TILE_SIZE + i + 3] * Bs[tx * TILE_SIZE + i + 3];
         }
         
         __syncthreads();
