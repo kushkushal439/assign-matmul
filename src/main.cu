@@ -44,7 +44,7 @@ __global__ void matmulKernel(const float* __restrict__ A, const float* __restric
             Bs[loadIdx][ty * TILE_SIZE + tx] = B[(nextTile * TILE_SIZE + ty) * m + col];
         }
 
-        // __syncthreads();
+        __syncthreads();
 
         // Compute using current tile with aggressive unrolling
         #pragma unroll
