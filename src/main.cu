@@ -68,8 +68,7 @@ __global__ void matmulKernel(const float* __restrict__ A, const float* __restric
             }
         }
         
-        // IMPORTANT: Make sure prefetching is done before computation
-        __syncthreads();
+        // __syncthreads();
         
         // Compute using current tile with aggressive unrolling
         #pragma unroll
@@ -159,8 +158,10 @@ namespace solution {
         const int TILE_SIZE = 32;
         dim3 threads(TILE_SIZE, TILE_SIZE);
         
+        int itr = 0;
         // Process A matrix in batches
         for (int row_offset = 0; row_offset < n; row_offset += BATCH_SIZE) {
+            itr++;
             // Calculate rows to process in this batch
             int rows_to_process = std::min(BATCH_SIZE, n - row_offset);
             
@@ -175,24 +176,25 @@ namespace solution {
             // Calculate grid dimensions for this batch
             dim3 grid((m + TILE_SIZE - 1) / TILE_SIZE, (rows_to_process + TILE_SIZE - 1) / TILE_SIZE);
             
-            // Optional: Increase L1 cache / shared memory ratio
+            // Increase L1 cache / shared memory ratio
             cudaFuncSetCacheConfig(matmulKernel, cudaFuncCachePreferShared);
             
             // Launch kernel for this batch
-            matmulKernel<<<grid, threads, 0, stream1>>>(d_A, d_B, d_C, n, k, m, row_offset, rows_to_process);
-            
-            // Check for kernel errors
-            cudaGetLastError();
-            cudaStreamSynchronize(stream1);
+            if (itr % 2) {
+                // Use stream1 for odd iterations
+                matmulKernel<<<grid, threads, 0, stream1>>>(d_A, d_B, d_C, n, k, m, row_offset, rows_to_process);
+            } else {
+                matmulKernel<<<grid, threads, 0, stream2>>>(d_A, d_B, d_C, n, k, m, row_offset, rows_to_process);
+            }
         }
         
         // Close A matrix file
-        m1_file.close();
+        // m1_file.close();
         
         // Copy result back
-        cudaMemcpyAsync(h_C, d_C, sizeof(float) * n * m, cudaMemcpyDeviceToHost, stream1);
+        cudaStreamSynchronize(stream2);
         cudaStreamSynchronize(stream1);
-        
+        cudaMemcpyAsync(h_C, d_C, sizeof(float) * n * m, cudaMemcpyDeviceToHost, stream1);
         // Save result
         sol_file.write(reinterpret_cast<const char*>(h_C), sizeof(float) * n * m);
         sol_file.close();
