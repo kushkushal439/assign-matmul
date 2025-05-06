@@ -63,103 +63,51 @@ __global__ void matmulKernel(const float* __restrict__ A, const float* __restric
 
 
 namespace solution {
-    std::string compute(const std::string &m1_path, const std::string &m2_path, int n, int k, int m) {
+    std::string compute(const std::string &m1_path, const std::string &m2_path, 
+                       int n, int k, int m) {
         // Create output file
         std::string sol_path = std::filesystem::temp_directory_path() / "solution.dat";
         std::ofstream sol_file(sol_path, std::ios::binary);
         
-        // For large matrices, choose appropriate chunk size
-        const int CHUNK_SIZE = 4096;  // Adjust based on GPU memory availability
+        // Load input matrices
+        auto h_A = std::make_unique<float[]>(n*k);
+        auto h_B = std::make_unique<float[]>(k*m);
+        auto h_C = std::make_unique<float[]>(n*m);
         
-        // Create 2 sets of pinned memory buffers (ping-pong)
-        float *h_A[2], *h_B[2], *h_C[2];
-        for (int i = 0; i < 2; i++) {
-            cudaMallocHost(&h_A[i], sizeof(float) * CHUNK_SIZE * k);
-            cudaMallocHost(&h_B[i], sizeof(float) * k * CHUNK_SIZE);
-            cudaMallocHost(&h_C[i], sizeof(float) * CHUNK_SIZE * CHUNK_SIZE);
-        }
+        std::ifstream(m1_path).read(reinterpret_cast<char*>(h_A.get()), sizeof(float)*n*k);
+        std::ifstream(m2_path).read(reinterpret_cast<char*>(h_B.get()), sizeof(float)*k*m);
         
-        // GPU memory allocation
-        float *d_A[2], *d_B[2], *d_C[2];
-        for (int i = 0; i < 2; i++) {
-            cudaMalloc(&d_A[i], sizeof(float) * CHUNK_SIZE * k);
-            cudaMalloc(&d_B[i], sizeof(float) * k * CHUNK_SIZE);
-            cudaMalloc(&d_C[i], sizeof(float) * CHUNK_SIZE * CHUNK_SIZE);
-        }
+        // GPU memory pointers
+        float *d_A, *d_B, *d_C;
         
-        // Create CUDA streams
-        cudaStream_t streams[2];
-        for (int i = 0; i < 2; i++) {
-            cudaStreamCreate(&streams[i]);
-        }
+        // Allocate GPU memory
+        cudaMalloc(&d_A, sizeof(float)*n*k);
+        cudaMalloc(&d_B, sizeof(float)*k*m);
+        cudaMalloc(&d_C, sizeof(float)*n*m);
         
-        // Open input files
-        std::ifstream file_A(m1_path, std::ios::binary);
-        std::ifstream file_B(m2_path, std::ios::binary);
+        // Copy data to GPU
+        cudaMemcpy(d_A, h_A.get(), sizeof(float)*n*k, cudaMemcpyHostToDevice);
+        cudaMemcpy(d_B, h_B.get(), sizeof(float)*k*m, cudaMemcpyHostToDevice);        
+
+
+        // Launch kernel (basic configuration)
+
+        const int TILE_SIZE = 32;
+        dim3 Db(TILE_SIZE, TILE_SIZE);
+        dim3 Dg((m + TILE_SIZE - 1) / TILE_SIZE, (n + TILE_SIZE - 1) / TILE_SIZE);
         
-        // Process the matrix in chunks
-        for (int row = 0; row < n; row += CHUNK_SIZE) {
-            int rows = std::min(CHUNK_SIZE, n - row);
-            
-            for (int col = 0; col < m; col += CHUNK_SIZE) {
-                int cols = std::min(CHUNK_SIZE, m - col);
-                
-                // Load A chunks (rows of A)
-                file_A.seekg(sizeof(float) * row * k);
-                file_A.read(reinterpret_cast<char*>(h_A[0]), sizeof(float) * rows * k);
-                
-                // Load B chunks (cols of B)
-                for (int i = 0; i < k; i++) {
-                    file_B.seekg(sizeof(float) * (i * m + col));
-                    file_B.read(reinterpret_cast<char*>(h_B[0] + i * cols), sizeof(float) * cols);
-                }
-                
-                // Double buffering loop
-                int current = 0;
-                int next = 1;
-                
-                // Initial transfer to GPU
-                cudaMemcpyAsync(d_A[current], h_A[current], sizeof(float) * rows * k, 
-                                cudaMemcpyHostToDevice, streams[current]);
-                cudaMemcpyAsync(d_B[current], h_B[current], sizeof(float) * k * cols, 
-                                cudaMemcpyHostToDevice, streams[current]);
-                
-                // Kernel launch config
-                const int TILE_SIZE = 32;
-                dim3 blockDim(TILE_SIZE, TILE_SIZE);
-                dim3 gridDim((cols + TILE_SIZE - 1) / TILE_SIZE, (rows + TILE_SIZE - 1) / TILE_SIZE);
-                
-                // Launch kernel
-                matmulKernel<<<gridDim, blockDim, 0, streams[current]>>>(
-                    d_A[current], d_B[current], d_C[current], rows, k, cols);
-                
-                // Copy result back
-                cudaMemcpyAsync(h_C[current], d_C[current], 
-                                sizeof(float) * rows * cols, 
-                                cudaMemcpyDeviceToHost, streams[current]);
-                
-                // Wait for completion
-                cudaStreamSynchronize(streams[current]);
-                
-                // Write results to output file
-                for (int i = 0; i < rows; i++) {
-                    sol_file.seekp(sizeof(float) * ((row + i) * m + col));
-                    sol_file.write(reinterpret_cast<char*>(h_C[current] + i * cols), 
-                                  sizeof(float) * cols);
-                }
-            }
-        }
+        matmulKernel<<< Dg, Db>>>(d_A, d_B, d_C, n, k, m);
         
-        // Cleanup
-        for (int i = 0; i < 2; i++) {
-            cudaFreeHost(h_A[i]);
-            cudaFreeHost(h_B[i]);
-            cudaFreeHost(h_C[i]);
-            cudaFree(d_A[i]);
-            cudaFree(d_B[i]);
-            cudaFree(d_C[i]);
-            cudaStreamDestroy(streams[i]);
-        }
+        // Copy result back
+        cudaMemcpy(h_C.get(), d_C, sizeof(float)*n*m, cudaMemcpyDeviceToHost);
+        
+        // GPU Cleanup
+        cudaFree(d_A);
+        cudaFree(d_B);
+        cudaFree(d_C);
+        
+        // Save result
+        sol_file.write(reinterpret_cast<const char*>(h_C.get()), sizeof(float)*n*m);
         
         return sol_path;
     }
