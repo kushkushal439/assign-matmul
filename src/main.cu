@@ -8,10 +8,48 @@
 
 
 // Simple matrix multiplication kernel
-__global__ void matmulKernel(const float* A, const float* B, float* C, 
-                            int n, int k, int m) {
-    // implementation of matrix multiplication
+// Simple matrix multiplication kernel
+__global__ void matmulKernel(const float* A, const float* B, float* C, int n, int k, int m) {
+    const unsigned int TILE_SIZE = 32;  // Optimize based on your GPU
+    
+    __shared__ float As[TILE_SIZE][TILE_SIZE];
+    __shared__ float Bs[TILE_SIZE][TILE_SIZE];
+    
+    int bx = blockIdx.x;
+    int by = blockIdx.y;
+    int tx = threadIdx.x;
+    int ty = threadIdx.y;
+    
+    int row = by * TILE_SIZE + ty;
+    int col = bx * TILE_SIZE + tx;
+    
+    float sum = 0.0f;
+    
+    for (int t = 0; t < (k + TILE_SIZE - 1) / TILE_SIZE; ++t) {
+        if (row < n && t * TILE_SIZE + tx < k)
+            As[ty][tx] = A[row * k + t * TILE_SIZE + tx];
+        else
+            As[ty][tx] = 0.0f;
+            
+        if (t * TILE_SIZE + ty < k && col < m)
+            Bs[ty][tx] = B[(t * TILE_SIZE + ty) * m + col];
+        else
+            Bs[ty][tx] = 0.0f;
+            
+        __syncthreads();
+        
+        for (int i = 0; i < TILE_SIZE; ++i) {
+            sum += As[ty][i] * Bs[i][tx];
+        }
+        
+        __syncthreads();
+    }
+    
+    if (row < n && col < m) {
+        C[row * m + col] = sum;
+    }
 }
+
 
 namespace solution {
     std::string compute(const std::string &m1_path, const std::string &m2_path, 
@@ -32,16 +70,30 @@ namespace solution {
         float *d_A, *d_B, *d_C;
         
         // Allocate GPU memory
+        cudaMalloc(&d_A, sizeof(float)*n*k);
+        cudaMalloc(&d_B, sizeof(float)*k*m);
+        cudaMalloc(&d_C, sizeof(float)*n*m);
         
         // Copy data to GPU
-        
+        cudaMemcpy(d_A, h_A.get(), sizeof(float)*n*k, cudaMemcpyHostToDevice);
+        cudaMemcpy(d_B, h_B.get(), sizeof(float)*k*m, cudaMemcpyHostToDevice);        
+
+
         // Launch kernel (basic configuration)
+
+        const int TILE_SIZE = 32;
+        dim3 Db(TILE_SIZE, TILE_SIZE);
+        dim3 Dg((m + TILE_SIZE - 1) / TILE_SIZE, (n + TILE_SIZE - 1) / TILE_SIZE);
         
         matmulKernel<<< Dg, Db, Ns, S >>>(d_A, d_B, d_C, n, k, m);
         
         // Copy result back
+        cudaMemcpy(h_C.get(), d_C, sizeof(float)*n*m, cudaMemcpyDeviceToHost);
         
         // GPU Cleanup
+        cudaFree(d_A);
+        cudaFree(d_B);
+        cudaFree(d_C);
         
         // Save result
         sol_file.write(reinterpret_cast<const char*>(h_C.get()), sizeof(float)*n*m);
