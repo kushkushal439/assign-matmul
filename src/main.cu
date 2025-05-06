@@ -12,8 +12,8 @@
 __global__ void matmulKernel(const float* A, const float* B, float* C, int n, int k, int m) {
     const unsigned int TILE_SIZE = 32;  // Optimize based on your GPU
     
-    __shared__ float As[TILE_SIZE][TILE_SIZE];
-    __shared__ float Bs[TILE_SIZE][TILE_SIZE];
+    __shared__ float As[TILE_SIZE*TILE_SIZE];
+    __shared__ float Bs[TILE_SIZE*TILE_SIZE];
     
     int bx = blockIdx.x;
     int by = blockIdx.y;
@@ -28,27 +28,17 @@ __global__ void matmulKernel(const float* A, const float* B, float* C, int n, in
     if (row >= n || col >= m) return;
     
     for (int t = 0; t < (k + TILE_SIZE - 1) / TILE_SIZE; ++t) {
-        // if (row < n && t * TILE_SIZE + tx < k)
-        //     As[ty][tx] = A[row * k + t * TILE_SIZE + tx];
-        // else
-        //     As[ty][tx] = 0.0f;
-            
-        // if (t * TILE_SIZE + ty < k && col < m)
-        //     Bs[ty][tx] = B[(t * TILE_SIZE + ty) * m + col];
-        // else
-        //     Bs[ty][tx] = 0.0f;
-
-        As[ty][tx] = A[row * k + t * TILE_SIZE + tx];
-        Bs[ty][tx] = B[(t * TILE_SIZE + ty) * m + col];
+        As[ty * TILE_SIZE + tx] = A[row * k + t * TILE_SIZE + tx];
+        Bs[ty * TILE_SIZE + tx] = B[(t * TILE_SIZE + ty) * m + col];
             
         __syncthreads();
 
         #pragma unroll 8
         for (int i = 0; i < TILE_SIZE; i += 4) {
-            sum += As[ty][i] * Bs[i][tx];
-            sum += As[ty][i+1] * Bs[i+1][tx];
-            sum += As[ty][i+2] * Bs[i+2][tx];
-            sum += As[ty][i+3] * Bs[i+3][tx];
+            sum += As[ty * TILE_SIZE + i] * Bs[i * TILE_SIZE + tx];
+            sum += As[ty * TILE_SIZE + i + 1] * Bs[(i + 1) * TILE_SIZE + tx];
+            sum += As[ty * TILE_SIZE + i + 2] * Bs[(i + 2) * TILE_SIZE + tx];
+            sum += As[ty * TILE_SIZE + i + 3] * Bs[(i + 3) * TILE_SIZE + tx];
         }
         
         __syncthreads();
