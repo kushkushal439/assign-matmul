@@ -11,9 +11,9 @@
 __global__ void matmulKernel(const float* A, const float* B, float* C, int n, int k, int m) {
     const unsigned int TILE_SIZE = 32;
 
-    // Double buffer: 2 tiles for A and B
-    __shared__ float As[2][TILE_SIZE * TILE_SIZE];
-    __shared__ float Bs[2][TILE_SIZE * TILE_SIZE];
+    // Double buffer: 2 tiles for A and B, with padding for banking
+    __shared__ float As[2][TILE_SIZE * TILE_SIZE + 100];
+    __shared__ float Bs[2][TILE_SIZE * TILE_SIZE + 100];
 
     int bx = blockIdx.x;
     int by = blockIdx.y;
