@@ -33,7 +33,6 @@ __global__ void matmulKernel(const float* __restrict__ A, const float* __restric
     Bs[loadIdx][ty * TILE_SIZE + tx] = B[(0 * TILE_SIZE + ty) * m + col];
     __syncthreads();
 
-    // Main loop over tiles
     for (int t = 0; t < numTiles; ++t) {
         int computeIdx = loadIdx;
         int nextTile = t + 1;
@@ -41,20 +40,11 @@ __global__ void matmulKernel(const float* __restrict__ A, const float* __restric
 
         // Prefetch next tile if not last
         if (nextTile < numTiles) {
-            int nextTileOffset = nextTile * TILE_SIZE;
-            
-            if (row < n && nextTileOffset + tx < k) {
-                As[loadIdx][ty][tx] = A[row * k + nextTileOffset + tx];
-            } else {
-                As[loadIdx][ty][tx] = 0.0f;
-            }
-            
-            if (col < m && nextTileOffset + ty < k) {
-                Bs[loadIdx][ty][tx] = B[(nextTileOffset + ty) * m + col];
-            } else {
-                Bs[loadIdx][ty][tx] = 0.0f;
-            }
+            As[loadIdx][ty * TILE_SIZE + tx] = A[row * k + nextTile * TILE_SIZE + tx];
+            Bs[loadIdx][ty * TILE_SIZE + tx] = B[(nextTile * TILE_SIZE + ty) * m + col];
         }
+
+        // __syncthreads();
 
         // Compute using current tile with aggressive unrolling
         #pragma unroll
@@ -91,6 +81,7 @@ __global__ void matmulKernel(const float* __restrict__ A, const float* __restric
 
         __syncthreads();  // Ensure all computations are done before loading next tile
     }
+
 
     C[row * m + col] = sum;
 }
