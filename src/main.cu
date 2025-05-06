@@ -45,19 +45,16 @@ __global__ void matmulKernel(const float* A, const float* B, float* C, int n, in
 
         #pragma unroll 8
         for (int i = 0; i < TILE_SIZE; i += 4) {
-            bPtr = &Bs[i][tx];
-            sum += As[i] * bPtr[0];
-            sum += As[i+1] * Bs[TILE_SIZE];
-            sum += As[i+2] * Bs[2*TILE_SIZE];
-            sum += As[i+3] * Bs[3*TILE_SIZE];
+            sum += As[ty][i] * Bs[i][tx];
+            sum += As[ty][i+1] * Bs[i+1][tx];
+            sum += As[ty][i+2] * Bs[i+2][tx];
+            sum += As[ty][i+3] * Bs[i+3][tx];
         }
         
         __syncthreads();
     }
     
-    if (row < n && col < m) {
-        C[row * m + col] = sum;
-    }
+    C[row * m + col] = sum;
 }
 
 
