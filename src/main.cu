@@ -85,7 +85,7 @@ namespace solution {
         dim3 Db(TILE_SIZE, TILE_SIZE);
         dim3 Dg((m + TILE_SIZE - 1) / TILE_SIZE, (n + TILE_SIZE - 1) / TILE_SIZE);
         
-        matmulKernel<<< Dg, Db, Ns, S >>>(d_A, d_B, d_C, n, k, m);
+        matmulKernel<<< Dg, Db>>>(d_A, d_B, d_C, n, k, m);
         
         // Copy result back
         cudaMemcpy(h_C.get(), d_C, sizeof(float)*n*m, cudaMemcpyDeviceToHost);
